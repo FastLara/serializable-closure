@@ -20,21 +20,21 @@ test('closure with simple const', function () {
 })->with('serializers');
 
 test('compiled arrow templates produce fresh closures and evaluate current state', function () {
-    $previous = getenv('LARAVELFAST_CLOSURE_TEST');
-    $value = serialize(new UnsignedSerializableClosure(static fn () => getenv('LARAVELFAST_CLOSURE_TEST')));
+    $previous = getenv('FASTLARA_CLOSURE_TEST');
+    $value = serialize(new UnsignedSerializableClosure(static fn () => getenv('FASTLARA_CLOSURE_TEST')));
 
     try {
-        putenv('LARAVELFAST_CLOSURE_TEST=first');
+        putenv('FASTLARA_CLOSURE_TEST=first');
         $first = unserialize($value)->getClosure();
         expect($first())->toBe('first');
 
-        putenv('LARAVELFAST_CLOSURE_TEST=second');
+        putenv('FASTLARA_CLOSURE_TEST=second');
         $second = unserialize($value)->getClosure();
         expect($second)->not->toBe($first);
         expect($first())->toBe('second');
         expect($second())->toBe('second');
     } finally {
-        putenv($previous === false ? 'LARAVELFAST_CLOSURE_TEST' : 'LARAVELFAST_CLOSURE_TEST='.$previous);
+        putenv($previous === false ? 'FASTLARA_CLOSURE_TEST' : 'FASTLARA_CLOSURE_TEST='.$previous);
     }
 });
 
