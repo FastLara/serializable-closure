@@ -19,6 +19,48 @@ test('closure with simple const', function () {
     expect($u)->toBe('bar');
 })->with('serializers');
 
+test('compiled arrow templates produce fresh closures and evaluate current state', function () {
+    $previous = getenv('LARAVELFAST_CLOSURE_TEST');
+    $value = serialize(new UnsignedSerializableClosure(static fn () => getenv('LARAVELFAST_CLOSURE_TEST')));
+
+    try {
+        putenv('LARAVELFAST_CLOSURE_TEST=first');
+        $first = unserialize($value)->getClosure();
+        expect($first())->toBe('first');
+
+        putenv('LARAVELFAST_CLOSURE_TEST=second');
+        $second = unserialize($value)->getClosure();
+        expect($second)->not->toBe($first);
+        expect($first())->toBe('second');
+        expect($second())->toBe('second');
+    } finally {
+        putenv($previous === false ? 'LARAVELFAST_CLOSURE_TEST' : 'LARAVELFAST_CLOSURE_TEST='.$previous);
+    }
+});
+
+test('captured arrow functions retain independent captured values', function () {
+    $value = 1;
+    $first = serialize(new UnsignedSerializableClosure(static fn () => $value));
+    $value = 2;
+    $second = serialize(new UnsignedSerializableClosure(static fn () => $value));
+
+    expect(unserialize($first)())->toBe(1);
+    expect(unserialize($second)())->toBe(2);
+    expect(unserialize($first)())->toBe(1);
+});
+
+test('compiled expression closures retain their parameter and return types', function () {
+    $arrow = serialize(new UnsignedSerializableClosure(static fn (int $value): int => $value + 1));
+    $regular = serialize(new UnsignedSerializableClosure(static function (int $value): int {
+        return $value * 2;
+    }));
+
+    foreach ([1, 10, 100] as $value) {
+        expect(unserialize($arrow)($value))->toBe($value + 1);
+        expect(unserialize($regular)($value))->toBe($value * 2);
+    }
+});
+
 test('closure use return value', function () {
     $a = 100;
     $c = function () use ($a) {

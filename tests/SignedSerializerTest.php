@@ -16,6 +16,17 @@ test('secure closure integrity fail', function () {
     unserialize($value);
 })->throws(InvalidSignatureException::class);
 
+test('warmed arrow templates still require the current signing key', function () {
+    SerializableClosure::setSecretKey('secret');
+    $value = serialize(new SerializableClosure(static fn () => 42));
+
+    expect(unserialize($value)())->toBe(42);
+    expect(unserialize($value)())->toBe(42);
+
+    SerializableClosure::setSecretKey('different-secret');
+    unserialize($value);
+})->throws(InvalidSignatureException::class);
+
 test('unsigned closure with signer', function () {
     SerializableClosure::setSecretKey(null);
 

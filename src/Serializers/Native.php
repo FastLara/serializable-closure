@@ -11,6 +11,7 @@ use Laravel\SerializableClosure\Support\ClosureStream;
 use Laravel\SerializableClosure\Support\ReflectionClosure;
 use Laravel\SerializableClosure\Support\SelfReference;
 use Laravel\SerializableClosure\UnsignedSerializableClosure;
+use ReflectionFunction;
 use ReflectionObject;
 use ReflectionProperty;
 use UnitEnum;
@@ -30,6 +31,13 @@ class Native implements Serializable
      * @var \Closure|null
      */
     public static $resolveUseVariables;
+
+    /**
+     * Uninvoked templates for capture-free expression closures.
+     *
+     * @var array<string, Closure|false>
+     */
+    private static $compiledTemplates = [];
 
     /**
      * The closure to be serialized/unserialized.
@@ -193,13 +201,32 @@ class Native implements Serializable
             $this->scope = null;
         }
 
-        $this->closure = include ClosureStream::STREAM_PROTO.'://'.$this->code['function'];
+        $templateKey = $this->templateKey();
+        $template = $templateKey === null ? null : (self::$compiledTemplates[$templateKey] ?? null);
 
-        if ($this->code['this'] === $this) {
-            $this->code['this'] = null;
+        if ($template instanceof Closure) {
+            $this->closure = $template->bindTo(null, $this->code['scope']);
+        } else {
+            $this->closure = include ClosureStream::STREAM_PROTO.'://'.$this->code['function'];
+
+            if ($this->code['this'] === $this) {
+                $this->code['this'] = null;
+            }
+
+            $this->closure = $this->closure->bindTo($this->code['this'], $this->code['scope']);
+
+            if ($templateKey !== null && $template === null && count(self::$compiledTemplates) < 256) {
+                self::$compiledTemplates[$templateKey] = false;
+
+                if ($this->closure instanceof Closure && $this->isSimpleClosureExpression($this->code['function'])) {
+                    $reflection = new ReflectionFunction($this->closure);
+
+                    if ($reflection->getClosureThis() === null && $reflection->getStaticVariables() === []) {
+                        self::$compiledTemplates[$templateKey] = $this->closure->bindTo(null, $this->code['scope']);
+                    }
+                }
+            }
         }
-
-        $this->closure = $this->closure->bindTo($this->code['this'], $this->code['scope']);
 
         if (! empty($this->code['objects'])) {
             foreach ($this->code['objects'] as $item) {
@@ -214,6 +241,99 @@ class Native implements Serializable
         }
 
         $this->code = $this->code['function'];
+    }
+
+    /**
+     * Only cache immutable code with no serialized object or captured values.
+     */
+    private function templateKey(): ?string
+    {
+        $source = $this->code['function'];
+        $scope = $this->code['scope'];
+
+        if ($this::class !== self::class || $this->code['use'] !== [] || $this->code['objects'] !== [] ||
+            $this->code['this'] !== null || ! is_string($source) || strlen($source) > 4096 ||
+            (! str_starts_with($source, 'fn') && ! str_starts_with($source, 'static fn') &&
+                ! str_starts_with($source, 'function') && ! str_starts_with($source, 'static function')) ||
+            ($scope !== null && (! is_string($scope) || $scope === ''))) {
+            return null;
+        }
+
+        return ($scope ?? '')."\0".$source;
+    }
+
+    /**
+     * Limit reuse to a single expression, without default parameter values,
+     * nested declarations or other compile-time state.
+     */
+    private function isSimpleClosureExpression(string $source): bool
+    {
+        $tokens = array_values(array_filter(token_get_all('<?php '.$source), static function ($token) {
+            return ! is_array($token) || ! in_array($token[0], [T_OPEN_TAG, T_WHITESPACE, T_COMMENT, T_DOC_COMMENT], true);
+        }));
+
+        if (($tokens[0][0] ?? null) === T_STATIC) {
+            array_shift($tokens);
+        }
+
+        $kind = $tokens[0][0] ?? null;
+
+        if (! in_array($kind, [T_FN, T_FUNCTION], true) || ($tokens[1] ?? null) !== '(') {
+            return false;
+        }
+
+        $end = array_search(')', $tokens, true);
+
+        if ($end === false) {
+            return false;
+        }
+
+        foreach (array_slice($tokens, 2, $end - 2) as $token) {
+            if ($token === '=' || $token === '(' || (is_array($token) && $token[0] === T_ATTRIBUTE)) {
+                return false;
+            }
+        }
+
+        $body = $end + 1;
+
+        if (($tokens[$body] ?? null) === ':') {
+            $body++;
+
+            while (isset($tokens[$body]) &&
+                $tokens[$body] !== '{' && ($tokens[$body][0] ?? null) !== T_DOUBLE_ARROW) {
+                $body++;
+            }
+        }
+
+        if ($kind === T_FN) {
+            if (($tokens[$body][0] ?? null) !== T_DOUBLE_ARROW) {
+                return false;
+            }
+
+            $expression = array_slice($tokens, $body + 1);
+        } else {
+            if (($tokens[$body] ?? null) !== '{' || ($tokens[$body + 1][0] ?? null) !== T_RETURN ||
+                array_slice($tokens, -2) !== [';', '}']) {
+                return false;
+            }
+
+            $expression = array_slice($tokens, $body + 2, -2);
+        }
+
+        foreach ($expression as $token) {
+            if (is_array($token)) {
+                if (($token[0] === T_VARIABLE && $token[1] === '$this') ||
+                    in_array($token[0], [T_STRING_VARNAME, T_DOLLAR_OPEN_CURLY_BRACES,
+                    T_FUNCTION, T_FN, T_CLASS, T_INTERFACE, T_TRAIT, T_ENUM, T_HALT_COMPILER,
+                    T_CLOSE_TAG, T_INLINE_HTML], true)) {
+                    return false;
+                }
+            } elseif (in_array($token, [';', '{', '}'], true)) {
+                return false;
+            }
+        }
+
+        return true;
     }
 
     /**
