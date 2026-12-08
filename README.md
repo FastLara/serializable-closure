@@ -29,7 +29,7 @@ An optimized distribution of Laravel Serializable Closure for PHP 8.1 and later.
 composer require fastlara/serializable-closure
 ```
 
-Public Composer releases will be available after publication on Packagist. Release versions follow the corresponding upstream Serializable Closure versions.
+Release versions follow the corresponding upstream Serializable Closure versions.
 
 ### Migrating from Laravel Serializable Closure
 
