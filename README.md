@@ -31,6 +31,17 @@ composer require fastlara/serializable-closure
 
 Public Composer releases will be available after publication on Packagist. Release versions follow the corresponding upstream Serializable Closure versions.
 
+### Migrating from Laravel Serializable Closure
+
+If `laravel/serializable-closure` is a direct dependency, remove its requirement before installing the replacement:
+
+```bash
+composer remove laravel/serializable-closure --no-update
+composer require fastlara/serializable-closure --with-all-dependencies
+```
+
+If it is only a transitive dependency, use the installation command above.
+
 ## Usage
 
 ```php
